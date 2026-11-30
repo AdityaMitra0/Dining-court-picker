@@ -1,0 +1,9 @@
+# Foods to exclude
+beef
+
+# Fitness goal
+bulk
+
+# Ranking weights
+protein=1
+calories=1
