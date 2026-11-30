@@ -36,11 +36,32 @@ get_cached_response() {
         mkdir -p data/cache
 
         local response
-        response=$(curl -sS "$url") || return 1
+        response=$(curl -fsS "$url") || return 1
 
         echo "$response" > "$cache_file"
         echo "$response"
     fi
+}
+
+
+# Remove foods matching the user's excluded food preferences.
+filter_menu() {
+    jq --rawfile prefs data/preferences.txt '
+        def excluded($name):
+            (
+                $prefs
+                | split("\n")
+                | map(gsub("^\\s+|\\s+$"; ""))
+                | map(select(length > 0 and (startswith("#") | not) and (contains("=") | not)))
+            ) as $terms
+            | any($terms[]; ($name | ascii_downcase | contains(ascii_downcase)));
+
+        .Meals |= map(
+            .Stations |= map(
+                .Items |= map(select(excluded(.Name) | not))
+            )
+        )
+    '
 }
 
 
@@ -62,6 +83,15 @@ get_menu() {
         echo "Could not retrieve menu for $location."
         echo
         return
+    fi
+
+    #uses filtered data to filter items in menu (add later)
+    response=$(echo "$response" | filter_menu)
+
+    if [ -z "$response" ]; then
+    echo "Error: Unable to retrieve menu for $location."
+    echo
+    return
     fi
 
     echo "$response" | jq -r '
@@ -90,6 +120,11 @@ get_menu() {
         item_response=$(get_cached_response \
             "$BASE_URL/items/$item_id" \
             "data/cache/item_${item_id}.json")
+
+        if [ -z "$item_response" ]; then
+            echo "  Nutrition unavailable for item $item_id."
+            continue
+        fi
 
         local item_name
         item_name=$(echo "$item_response" | jq -r '.Name')
