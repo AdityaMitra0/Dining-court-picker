@@ -55,7 +55,38 @@ get_menu() {
         ),
         ""
     '
-    
+
+    echo "NUTRITION INFORMATION"
+
+    for item_id in $(echo "$response" | jq -r '
+        .Meals[]?.Stations[]?.Items[]? |
+        select(.NutritionReady == true) |
+        .ID
+    '); do
+
+        local item_response
+        item_response=$(curl -sS "$BASE_URL/items/$item_id")
+
+        local item_name
+        item_name=$(echo "$item_response" | jq -r '.Name')
+
+        local calories
+        calories=$(echo "$item_response" | jq -r '
+            .Nutrition[]? |
+            select(.Name == "Calories") |
+            .LabelValue // "N/A"
+        ')
+
+        local protein
+        protein=$(echo "$item_response" | jq -r '
+            .Nutrition[]? |
+            select(.Name == "Protein") |
+            .LabelValue // "N/A"
+        ')
+
+        echo "  $item_name: $calories calories | $protein protein"
+    done
+
     echo
 }
 
