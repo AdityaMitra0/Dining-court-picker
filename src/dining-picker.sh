@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Dining Court Picker
-# Retrieves Purdue dining menus and displays food options.
+# Retrieves Purdue dining menus.
 
 BASE_URL="https://api.hfs.purdue.edu/menus/v2"
 
-# Check whether required tools are installed.
+# Check required tools.
 check_dependencies() {
     if ! command -v curl &> /dev/null; then
         echo "Error: curl is required."
@@ -18,35 +18,32 @@ check_dependencies() {
     fi
 }
 
-# Display instructions for running the program.
+# Display usage instructions.
 show_usage() {
-    echo "Usage: ./src/dining-picker.sh <location> <date>"
-    echo "Example: ./src/dining-picker.sh Wiley 2026-11-30"
+    echo "Usage: ./src/dining-picker.sh <date>"
+    echo "Example: ./src/dining-picker.sh 2026-11-30"
 }
 
-# Retrieve and display a dining court menu.
+# Retrieve and display one dining court's menu.
 get_menu() {
     local location="$1"
     local date="$2"
 
-    echo "Fetching menu for $location on $date..."
-    echo
+    echo "================================"
+    echo "Dining Court: $location"
+    echo "================================"
 
-    # Request the menu from Purdue's API.
     local response
     response=$(curl -sS "$BASE_URL/locations/$location/$date")
 
-    # Check whether the API returned an error.
     if echo "$response" | jq -e '.ExceptionMessage' > /dev/null 2>&1; then
-        echo "Error: Could not retrieve the menu."
-        echo "$response" | jq -r '.Message'
-        return 1
+        echo "Could not retrieve menu for $location."
+        echo
+        return
     fi
 
-    # Display each station and its food items.
     echo "$response" | jq -r '
         .Meals[]? |
-        
         "MEAL: \(.Name)",
         (
             .Stations[]? |
@@ -58,23 +55,49 @@ get_menu() {
         ),
         ""
     '
+    
+    echo
+}
+
+# Retrieve all residential dining court names.
+get_locations() {
+    local locations
+    locations=$(curl -sS "$BASE_URL/locations" | jq -r '
+        .Location[] |
+        select(.Type == "Dining Courts") |
+        .Name
+    ')
+
+    echo "$locations"
 }
 
 # Main program.
 main() {
     check_dependencies
 
-    if [ "$#" -ne 2 ]; then
+    if [ "$#" -ne 1 ]; then
         show_usage
         exit 1
     fi
+
+    local date="$1"
 
     echo "================================"
     echo "       DINING COURT PICKER"
     echo "================================"
     echo
 
-    get_menu "$1" "$2"
+    local locations
+    locations=$(get_locations)
+
+    if [ -z "$locations" ]; then
+        echo "Error: Could not retrieve dining court locations."
+        exit 1
+    fi
+
+    for location in $locations; do
+        get_menu "$location" "$date"
+    done
 }
 
 main "$@"
