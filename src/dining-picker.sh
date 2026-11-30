@@ -54,7 +54,7 @@ filter_menu() {
                 | map(gsub("^\\s+|\\s+$"; ""))
                 | map(select(length > 0 and (startswith("#") | not) and (contains("=") | not)))
             ) as $terms
-            | any($terms[]; ($name | ascii_downcase | contains(ascii_downcase)));
+            | any($terms[]; . as $term | ($name | ascii_downcase | contains($term | ascii_downcase)));
 
         .Meals |= map(
             .Stations |= map(
@@ -70,6 +70,18 @@ get_menu() {
     local location="$1"
     local date="$2"
 
+    local court_score=0
+    local item_count=0
+
+    local protein_weight
+    protein_weight=$(awk -F= '$1 == "protein" {print $2}' data/preferences.txt)
+
+    local calories_weight
+    calories_weight=$(awk -F= '$1 == "calories" {print $2}' data/preferences.txt)
+
+    protein_weight=${protein_weight:-1}
+    calories_weight=${calories_weight:-1}
+
     echo "================================"
     echo "Dining Court: $location"
     echo "================================"
@@ -78,6 +90,12 @@ get_menu() {
     response=$(get_cached_response \
     "$BASE_URL/locations/$location/$date" \
     "data/cache/menu_${location}_${date}.json")
+
+    if [ -z "$response" ]; then
+        echo "Error: Unable to retrieve menu for $location."
+        echo
+        return
+    fi
 
     if echo "$response" | jq -e '.ExceptionMessage' > /dev/null 2>&1; then
         echo "Could not retrieve menu for $location."
@@ -89,9 +107,9 @@ get_menu() {
     response=$(echo "$response" | filter_menu)
 
     if [ -z "$response" ]; then
-    echo "Error: Unable to retrieve menu for $location."
-    echo
-    return
+        echo "Error: Unable to retrieve menu for $location."
+        echo
+        return
     fi
 
     echo "$response" | jq -r '
@@ -144,9 +162,50 @@ get_menu() {
         ')
 
         echo "  $item_name: $calories calories | $protein protein"
+
+        local protein_value
+        protein_value=$(echo "$item_response" | jq -r '
+            .Nutrition[]? |
+            select(.Name == "Protein") |
+            .Value // 0
+        ')
+
+        local calories_value
+        calories_value=$(echo "$item_response" | jq -r '
+            .Nutrition[]? |
+            select(.Name == "Calories") |
+            .Value // 0
+        ')
+
+        if [[ "$protein_value" =~ ^[0-9]+([.][0-9]+)?$ ]] && [[ "$calories_value" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            local item_score
+            item_score=$(awk -v p="$protein_value" \
+                -v c="$calories_value" \
+                -v pw="$protein_weight" \
+                -v cw="$calories_weight" \
+                'BEGIN {print (p * pw) + (c / 100 * cw)}')
+
+            court_score=$(awk -v total="$court_score" \
+                -v score="$item_score" \
+                'BEGIN {print total + score}')
+
+            item_count=$((item_count + 1))
+        fi
     done
 
     echo
+
+    if [ "$item_count" -gt 0 ]; then
+        court_score=$(awk -v total="$court_score" \
+            -v count="$item_count" \
+            'BEGIN {printf "%.2f", total / count}')
+
+        echo "Average Court Score: $court_score"
+
+        echo "$location|$court_score" >> "$score_file"
+    else
+        echo "No nutrition data available for scoring."
+    fi
 }
 
 # Retrieve all residential dining court names.
@@ -185,9 +244,27 @@ main() {
         exit 1
     fi
 
+    local score_file="data/cache/scores_${date}.txt"
+    mkdir -p data/cache
+    > "$score_file"
+
     for location in $locations; do
         get_menu "$location" "$date"
     done
+
+    echo
+    echo "================================"
+    echo "       DINING COURT RANKINGS"
+    echo "================================"
+
+    if [ -s "$score_file" ]; then
+        sort -t '|' -k2,2nr "$score_file" |
+        while IFS='|' read -r location score; do
+            echo "$location: $score"
+        done
+    else
+        echo "No dining courts could be ranked."
+    fi
 }
 
 main "$@"
