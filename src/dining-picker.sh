@@ -24,6 +24,26 @@ show_usage() {
     echo "Example: ./src/dining-picker.sh 2026-11-30"
 }
 
+
+# Return cached data or download it if it hasn't been saved yet.
+get_cached_response() {
+    local url="$1"
+    local cache_file="$2"
+
+    if [ -f "$cache_file" ]; then
+        cat "$cache_file"
+    else
+        mkdir -p data/cache
+
+        local response
+        response=$(curl -sS "$url") || return 1
+
+        echo "$response" > "$cache_file"
+        echo "$response"
+    fi
+}
+
+
 # Retrieve and display one dining court's menu.
 get_menu() {
     local location="$1"
@@ -34,7 +54,9 @@ get_menu() {
     echo "================================"
 
     local response
-    response=$(curl -sS "$BASE_URL/locations/$location/$date")
+    response=$(get_cached_response \
+    "$BASE_URL/locations/$location/$date" \
+    "data/cache/menu_${location}_${date}.json")
 
     if echo "$response" | jq -e '.ExceptionMessage' > /dev/null 2>&1; then
         echo "Could not retrieve menu for $location."
@@ -65,7 +87,9 @@ get_menu() {
     '); do
 
         local item_response
-        item_response=$(curl -sS "$BASE_URL/items/$item_id")
+        item_response=$(get_cached_response \
+            "$BASE_URL/items/$item_id" \
+            "data/cache/item_${item_id}.json")
 
         local item_name
         item_name=$(echo "$item_response" | jq -r '.Name')
